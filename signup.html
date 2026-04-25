@@ -51,6 +51,11 @@
         </label>
 
         <label class="field">
+          <span>Email</span>
+          <input type="email" name="email" placeholder="Enter your email" required />
+        </label>
+
+        <label class="field">
           <span>Display Name</span>
           <input type="text" name="displayName" placeholder="Choose a nickname" required />
         </label>
@@ -71,6 +76,8 @@
   </div>
 
   <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js" crossorigin="anonymous"></script>
   <script src="script.js"></script>
 </body>
 </html>

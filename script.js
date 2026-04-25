@@ -1,16 +1,9 @@
-const STORAGE_KEYS = {
-  users: "novaUsers",
-  currentUser: "novaCurrentUser",
-  posts: "novaPosts",
-  stories: "novaStories",
-  chats: "novaChats",
-  notifications: "novaNotifications"
-};
+const APP_CONFIG = window.NOVA_CONFIG || {};
+const API_BASE_URL = String(APP_CONFIG.API_BASE_URL || "http://localhost:4000/api").replace(/\/$/, "");
+const SOCKET_URL = String(APP_CONFIG.SOCKET_URL || "http://localhost:4000").replace(/\/$/, "");
 
 const DEFAULT_BIO = "New to Nova. Building my first cosmic feed.";
 const DEFAULT_DISPLAY_NAME = "Nova User";
-const STORY_TTL = 24 * 60 * 60 * 1000;
-
 const DEFAULT_AVATAR =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(`
@@ -27,13 +20,31 @@ const DEFAULT_AVATAR =
     </svg>
   `);
 
+const appState = {
+  activeChatId: "",
+  currentUser: null,
+  socket: null,
+  storyMap: new Map()
+};
+
 document.addEventListener("DOMContentLoaded", async () => {
-  await migrateLegacyData();
-  purgeExpiredStories();
+  await initializeSession();
   handleProtectedRoutes();
   bindGlobalActions();
+  initializeRealtime();
   await initializePage();
 });
+
+async function initializeSession() {
+  try {
+    const payload = await apiRequest("/auth/session", {
+      skipUnauthorized: true
+    });
+    appState.currentUser = payload.user;
+  } catch (error) {
+    appState.currentUser = null;
+  }
+}
 
 async function initializePage() {
   const page = getPageName();
@@ -49,15 +60,12 @@ async function initializePage() {
   }
 
   if (page === "home.html") {
-    renderStories("storyBar");
-    renderFeed("feedList");
-    renderNotificationPanel();
-    renderHomeWelcome();
+    await Promise.all([renderStories("storyBar"), renderFeed("feedList"), renderNotificationPanel(), renderHomeWelcome()]);
     return;
   }
 
   if (page === "profile.html") {
-    renderProfilePage();
+    await renderProfilePage();
     return;
   }
 
@@ -67,14 +75,96 @@ async function initializePage() {
   }
 
   if (page === "search.html") {
-    renderSearchResults("");
     bindSearch();
+    await renderSearchResults("");
     return;
   }
 
   if (page === "messages.html") {
     bindMessageSearch();
-    renderMessagesPage();
+    await renderMessagesPage();
+  }
+}
+
+function initializeRealtime() {
+  if (!getCurrentUser() || !window.io || appState.socket) {
+    return;
+  }
+
+  const socket = window.io(SOCKET_URL, {
+    withCredentials: true,
+    transports: ["websocket", "polling"]
+  });
+
+  socket.on("feed:changed", async () => {
+    const page = getPageName();
+    if (page === "home.html") {
+      await Promise.all([renderFeed("feedList"), renderHomeWelcome()]);
+    }
+
+    if (page === "profile.html") {
+      await renderProfilePage();
+    }
+  });
+
+  socket.on("story:changed", async () => {
+    const page = getPageName();
+    if (page === "home.html") {
+      await renderStories("storyBar");
+    }
+
+    if (page === "profile.html") {
+      await renderProfilePage();
+    }
+  });
+
+  socket.on("notification:changed", async () => {
+    if (getPageName() === "home.html") {
+      await renderNotificationPanel();
+    }
+  });
+
+  socket.on("chat:changed", async (payload = {}) => {
+    if (getPageName() === "messages.html") {
+      await renderMessagesPage(payload.chatId || appState.activeChatId || null);
+    }
+  });
+
+  socket.on("user:changed", async () => {
+    if (getCurrentUser()) {
+      await initializeSession();
+    }
+
+    const page = getPageName();
+
+    if (page === "home.html") {
+      await Promise.all([renderFeed("feedList"), renderHomeWelcome()]);
+    }
+
+    if (page === "profile.html") {
+      await renderProfilePage();
+    }
+
+    if (page === "search.html") {
+      await renderSearchResults(document.getElementById("searchInput")?.value.trim() || "");
+    }
+
+    if (page === "messages.html") {
+      await renderMessagesPage(appState.activeChatId || null);
+    }
+  });
+
+  socket.on("connect_error", (error) => {
+    console.error("Nova realtime connection failed:", error.message);
+  });
+
+  appState.socket = socket;
+}
+
+function disconnectRealtime() {
+  if (appState.socket) {
+    appState.socket.disconnect();
+    appState.socket = null;
   }
 }
 
@@ -82,24 +172,29 @@ function getPageName() {
   return window.location.pathname.split("/").pop() || "index.html";
 }
 
+function isPublicPage() {
+  return ["index.html", "signup.html", ""].includes(getPageName());
+}
+
 function handleProtectedRoutes() {
-  const publicPages = ["index.html", "signup.html", ""];
   const currentPage = getPageName();
   const currentUser = getCurrentUser();
 
-  if (!currentUser && !publicPages.includes(currentPage)) {
+  if (!currentUser && !isPublicPage()) {
     window.location.href = "index.html";
     return;
   }
 
-  if (currentUser && publicPages.includes(currentPage)) {
+  if (currentUser && ["index.html", "signup.html", ""].includes(currentPage)) {
     window.location.href = "home.html";
   }
 }
 
 function bindGlobalActions() {
   document.querySelectorAll('[data-action="logout"]').forEach((button) => {
-    button.addEventListener("click", logout);
+    button.addEventListener("click", async () => {
+      await logout();
+    });
   });
 }
 
@@ -116,20 +211,43 @@ function bindAuthForm(formId) {
     const username = String(formData.get("username") || "").trim();
     const password = String(formData.get("password") || "").trim();
     const displayName = String(formData.get("displayName") || "").trim();
+    const email = String(formData.get("email") || "").trim();
 
-    if (!validateCredentials(username, password, form.dataset.auth === "signup" ? displayName : null)) {
-      return;
-    }
+    try {
+      if (form.dataset.auth === "signup") {
+        if (!validateCredentials(username, password, displayName, email)) {
+          return;
+        }
 
-    if (form.dataset.auth === "signup") {
-      await signup(username, password, displayName);
-    } else {
-      await login(username, password);
+        await signup(username, email, password, displayName);
+      } else {
+        if (!validateLogin(username, password)) {
+          return;
+        }
+
+        await login(username, password);
+      }
+    } catch (error) {
+      displayError(error);
     }
   });
 }
 
-function validateCredentials(username, password, displayName = null) {
+function validateLogin(identifier, password) {
+  if (identifier.length < 3) {
+    showToast("Enter your username or email.");
+    return false;
+  }
+
+  if (password.length < 8) {
+    showToast("Password must be at least 8 characters long.");
+    return false;
+  }
+
+  return true;
+}
+
+function validateCredentials(username, password, displayName = null, email = null) {
   if (username.length < 3) {
     showToast("Username must be at least 3 characters long.");
     return false;
@@ -137,6 +255,11 @@ function validateCredentials(username, password, displayName = null) {
 
   if (!/^[a-zA-Z0-9_]+$/.test(username)) {
     showToast("Use only letters, numbers, and underscores in usernames.");
+    return false;
+  }
+
+  if (email !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    showToast("Enter a valid email address.");
     return false;
   }
 
@@ -158,69 +281,68 @@ function validateCredentials(username, password, displayName = null) {
   return true;
 }
 
-async function signup(username, password, displayName) {
-  const users = getUsers();
-  const usernameTaken = users.some((user) => user.username.toLowerCase() === username.toLowerCase());
-
-  if (usernameTaken) {
-    showToast("That username already exists. Please choose another.");
-    return;
-  }
-
-  users.push({
-    username,
-    passwordHash: await hashText(password),
-    displayName: displayName.trim(),
-    bio: DEFAULT_BIO,
-    avatar: DEFAULT_AVATAR,
-    createdAt: Date.now()
+async function signup(username, email, password, displayName) {
+  const payload = await apiRequest("/auth/signup", {
+    method: "POST",
+    body: {
+      username,
+      email,
+      password,
+      displayName
+    }
   });
 
-  saveUsers(users);
-  setCurrentUser(username);
+  appState.currentUser = payload.user;
+  initializeRealtime();
   showToast("Account created successfully.");
   window.setTimeout(() => {
     window.location.href = "home.html";
   }, 400);
 }
 
-async function login(username, password) {
-  const users = getUsers();
-  const user = users.find((entry) => entry.username.toLowerCase() === username.toLowerCase());
+async function login(identifier, password) {
+  const payload = await apiRequest("/auth/login", {
+    method: "POST",
+    body: {
+      identifier,
+      password
+    }
+  });
 
-  if (!user) {
-    showToast("No account found with that username.");
-    return;
-  }
-
-  const hash = await hashText(password);
-  if (user.passwordHash !== hash) {
-    showToast("Incorrect password. Please try again.");
-    return;
-  }
-
-  setCurrentUser(user.username);
+  appState.currentUser = payload.user;
+  initializeRealtime();
   showToast("Login successful.");
   window.setTimeout(() => {
     window.location.href = "home.html";
   }, 400);
 }
 
-function logout() {
-  localStorage.removeItem(STORAGE_KEYS.currentUser);
+async function logout() {
+  try {
+    await apiRequest("/auth/logout", {
+      method: "POST",
+      skipUnauthorized: true
+    });
+  } catch (error) {
+    console.error("Logout failed:", error.message);
+  }
+
+  appState.currentUser = null;
+  disconnectRealtime();
   window.location.href = "index.html";
 }
 
-function renderHomeWelcome() {
+async function renderHomeWelcome() {
   const target = document.getElementById("homeWelcome");
-  const currentUser = getSafeUser(getCurrentUser());
+  const currentUser = getCurrentUserProfile();
+
   if (!target || !currentUser) {
     return;
   }
 
   target.innerHTML = `
     <div class="profile-inline">
-      <img class="mini-avatar" src="${escapeAttribute(currentUser.avatar)}" alt="${escapeAttribute(currentUser.username)} avatar" />
+      <img class="mini-avatar" src="${escapeAttribute(currentUser.avatar || DEFAULT_AVATAR)}" alt="${escapeAttribute(currentUser.username)} avatar" />
       <div>
         <h2>${escapeHtml(currentUser.displayName || DEFAULT_DISPLAY_NAME)}</h2>
         <p class="meta-text">@${escapeHtml(currentUser.username)}</p>
@@ -252,35 +374,34 @@ function bindUploadForms() {
     postForm.addEventListener("submit", async (event) => {
       event.preventDefault();
 
+      const file = postInput?.files?.[0];
       const captionInput = postForm.querySelector('textarea[name="caption"]');
-      const file = postInput.files[0];
 
       if (!file) {
         showToast("Please select an image or video for your post.");
         return;
       }
 
-      const mediaData = await readFileAsDataUrl(file);
-      const posts = getPosts();
-      posts.unshift({
-        id: createId(),
-        username: getCurrentUser(),
-        caption: captionInput.value.trim(),
-        mediaData,
-        mediaType: file.type.startsWith("video") ? "video" : "image",
-        timestamp: Date.now(),
-        likes: [],
-        comments: [],
-        savedBy: []
-      });
+      const formData = new FormData();
+      formData.append("media", file);
+      formData.append("caption", captionInput?.value.trim() || "");
 
-      savePosts(posts);
-      postForm.reset();
-      clearPreview("postPreview");
-      showToast("Post published to your feed.");
-      window.setTimeout(() => {
-        window.location.href = "home.html";
-      }, 400);
+      try {
+        await apiRequest("/posts", {
+          method: "POST",
+          body: formData,
+          isFormData: true
+        });
+
+        postForm.reset();
+        clearPreview("postPreview");
+        showToast("Post published to your feed.");
+        window.setTimeout(() => {
+          window.location.href = "home.html";
+        }, 400);
+      } catch (error) {
+        displayError(error);
+      }
     });
   }
 
@@ -288,36 +409,38 @@ function bindUploadForms() {
     storyForm.addEventListener("submit", async (event) => {
       event.preventDefault();
 
-      const file = storyInput.files[0];
+      const file = storyInput?.files?.[0];
       if (!file) {
         showToast("Please select an image or video for your story.");
         return;
       }
 
-      const mediaData = await readFileAsDataUrl(file);
-      const stories = getStories();
-      stories.unshift({
-        id: createId(),
-        username: getCurrentUser(),
-        mediaData,
-        mediaType: file.type.startsWith("video") ? "video" : "image",
-        timestamp: Date.now()
-      });
+      const formData = new FormData();
+      formData.append("storyMedia", file);
 
-      saveStories(stories);
-      storyForm.reset();
-      clearPreview("storyPreview");
-      showToast("Story published for the next 24 hours.");
-      window.setTimeout(() => {
-        window.location.href = "home.html";
-      }, 400);
+      try {
+        await apiRequest("/stories", {
+          method: "POST",
+          body: formData,
+          isFormData: true
+        });
+
+        storyForm.reset();
+        clearPreview("storyPreview");
+        showToast("Story published for the next 24 hours.");
+        window.setTimeout(() => {
+          window.location.href = "home.html";
+        }, 400);
+      } catch (error) {
+        displayError(error);
+      }
     });
   }
 }
 
 async function renderFilePreview(input, targetId) {
   const preview = document.getElementById(targetId);
-  const file = input.files[0];
+  const file = input.files?.[0];
 
   if (!preview) {
     return;
@@ -328,14 +451,14 @@ async function renderFilePreview(input, targetId) {
     return;
   }
 
-  const mediaData = await readFileAsDataUrl(file);
+  const previewUrl = URL.createObjectURL(file);
   preview.innerHTML = `
     <div class="preview-card fade-up">
       <p class="meta-text">Preview</p>
       ${
         file.type.startsWith("video")
-          ? `<video class="post-media" controls src="${escapeAttribute(mediaData)}"></video>`
-          : `<img class="post-media" src="${escapeAttribute(mediaData)}" alt="Upload preview" />`
+          ? `<video class="post-media" controls src="${escapeAttribute(previewUrl)}"></video>`
+          : `<img class="post-media" src="${escapeAttribute(previewUrl)}" alt="Upload preview" />`
       }
     </div>
   `;
@@ -348,46 +471,53 @@ function clearPreview(targetId) {
   }
 }
 
-function renderFeed(targetId, usernameFilter = null, savedOnly = false) {
+async function renderFeed(targetId, usernameFilter = null, savedOnly = false) {
   const container = document.getElementById(targetId);
   if (!container) {
     return;
   }
 
-  const currentUser = getCurrentUser();
-  const posts = getPosts()
-    .filter((post) => (usernameFilter ? post.username === usernameFilter : true))
-    .filter((post) => (savedOnly ? post.savedBy.includes(currentUser) : true))
-    .sort((a, b) => b.timestamp - a.timestamp);
+  try {
+    const params = new URLSearchParams();
+    if (usernameFilter) {
+      params.set("username", usernameFilter);
+    }
 
-  const emptyMessage = savedOnly
-    ? "No saved posts yet. Save something from the feed to collect it here."
-    : "No posts yet. Upload something to start the Nova feed.";
+    if (savedOnly) {
+      params.set("saved", "true");
+    }
 
-  if (!posts.length) {
-    container.innerHTML = `<div class="empty-state">${emptyMessage}</div>`;
-    return;
+    const query = params.toString();
+    const payload = await apiRequest(`/posts${query ? `?${query}` : ""}`);
+    const posts = payload.posts || [];
+    const emptyMessage = savedOnly
+      ? "No saved posts yet. Save something from the feed to collect it here."
+      : "No posts yet. Upload something to start the Nova feed.";
+
+    if (!posts.length) {
+      container.innerHTML = `<div class="empty-state">${emptyMessage}</div>`;
+      return;
+    }
+
+    container.innerHTML = posts.map((post) => createPostCard(post)).join("");
+    bindPostInteractions(container);
+  } catch (error) {
+    container.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to load posts.")}</div>`;
   }
-
-  container.innerHTML = posts.map((post) => createPostCard(post)).join("");
-  bindPostInteractions(container);
 }
 
 function createPostCard(post) {
-  const author = getSafeUser(post.username);
-  const currentUser = getCurrentUser();
-  const liked = post.likes.includes(currentUser);
-  const saved = post.savedBy.includes(currentUser);
-  const isOwner = post.username === currentUser;
+  const author = post.author || getFallbackUser(post.username);
+  const isOwner = author.username === getCurrentUser();
 
   return `
     <article class="post-card glass-card fade-up">
       <div class="post-meta">
-        <a class="post-author" href="profile.html?user=${encodeURIComponent(post.username)}">
-          <img class="mini-avatar" src="${escapeAttribute(author.avatar)}" alt="${escapeAttribute(post.username)} avatar" />
+        <a class="post-author" href="profile.html?user=${encodeURIComponent(author.username)}">
+          <img class="mini-avatar" src="${escapeAttribute(author.avatar)}" alt="${escapeAttribute(author.username)} avatar" />
           <div>
             <h3>${escapeHtml(author.displayName || DEFAULT_DISPLAY_NAME)}</h3>
-            <p class="meta-text">@${escapeHtml(post.username)}</p>
+            <p class="meta-text">@${escapeHtml(author.username)}</p>
             <p class="timestamp">${formatTimestamp(post.timestamp)}</p>
           </div>
         </a>
@@ -401,19 +531,29 @@ function createPostCard(post) {
       </div>
 
       <div class="post-actions">
-        <button class="action-btn ${liked ? "is-active" : ""}" data-like-post="${post.id}">
-          Like ${post.likes.length ? `(${post.likes.length})` : ""}
+        <button class="action-btn ${post.likedByCurrentUser ? "is-active" : ""}" data-like-post="${post.id}">
+          Like ${post.likeCount ? `(${post.likeCount})` : ""}
         </button>
         <button class="action-btn" data-toggle-comments="${post.id}">
-          Comment ${post.comments.length ? `(${post.comments.length})` : ""}
+          Comment ${post.commentCount ? `(${post.commentCount})` : ""}
         </button>
-        <button class="action-btn ${saved ? "is-active" : ""}" data-save-post="${post.id}">Save</button>
-        <button class="action-btn" data-share-post="${post.id}">Share</button>
+        <button class="action-btn ${post.savedByCurrentUser ? "is-active" : ""}" data-save-post="${post.id}">
+          Save
+        </button>
+        <button
+          class="action-btn"
+          data-share-post="${post.id}"
+          data-share-author="${escapeAttribute(author.displayName || DEFAULT_DISPLAY_NAME)}"
+          data-share-username="${escapeAttribute(author.username)}"
+          data-share-caption="${escapeAttribute(post.caption || "New post")}"
+        >
+          Share
+        </button>
       </div>
 
       <div id="comments-${post.id}" class="comment-box hidden">
         <div class="comment-list">
-          ${renderComments(post.comments)}
+          ${renderComments(post.comments || [])}
         </div>
         <form class="comment-form" data-comment-form="${post.id}">
           <input type="text" name="comment" placeholder="Write a comment..." maxlength="220" required />
@@ -426,8 +566,8 @@ function createPostCard(post) {
 
 function renderPostMedia(post) {
   return post.mediaType === "video"
-    ? `<video class="post-media" controls src="${escapeAttribute(post.mediaData)}"></video>`
-    : `<img class="post-media" src="${escapeAttribute(post.mediaData)}" alt="Post by ${escapeAttribute(post.username)}" />`;
+    ? `<video class="post-media" controls src="${escapeAttribute(post.mediaUrl)}"></video>`
+    : `<img class="post-media" src="${escapeAttribute(post.mediaUrl)}" alt="Post by ${escapeAttribute(post.username)}" />`;
 }
 
 function renderComments(comments) {
@@ -437,11 +577,11 @@ function renderComments(comments) {
 
   return comments
     .map((comment) => {
-      const author = getSafeUser(comment.username);
+      const author = comment.author || getFallbackUser(comment.username);
       return `
         <div class="comment-line">
           <strong>${escapeHtml(author.displayName || DEFAULT_DISPLAY_NAME)}</strong>
-          <span class="meta-text">@${escapeHtml(comment.username)}</span>
+          <span class="meta-text">@${escapeHtml(author.username)}</span>
           <span>${escapeHtml(comment.text)}</span>
         </div>
       `;
@@ -451,19 +591,27 @@ function renderComments(comments) {
 
 function bindPostInteractions(scope) {
   scope.querySelectorAll("[data-like-post]").forEach((button) => {
-    button.addEventListener("click", () => toggleLike(button.dataset.likePost));
+    button.addEventListener("click", async () => {
+      await toggleLike(button.dataset.likePost);
+    });
   });
 
   scope.querySelectorAll("[data-save-post]").forEach((button) => {
-    button.addEventListener("click", () => toggleSave(button.dataset.savePost));
+    button.addEventListener("click", async () => {
+      await toggleSave(button.dataset.savePost);
+    });
   });
 
   scope.querySelectorAll("[data-share-post]").forEach((button) => {
-    button.addEventListener("click", () => sharePost(button.dataset.sharePost));
+    button.addEventListener("click", async () => {
+      await sharePost(button);
+    });
   });
 
   scope.querySelectorAll("[data-delete-post]").forEach((button) => {
-    button.addEventListener("click", () => deletePost(button.dataset.deletePost));
+    button.addEventListener("click", async () => {
+      await deletePost(button.dataset.deletePost);
+    });
   });
 
   scope.querySelectorAll("[data-toggle-comments]").forEach((button) => {
@@ -476,7 +624,7 @@ function bindPostInteractions(scope) {
   });
 
   scope.querySelectorAll("[data-comment-form]").forEach((form) => {
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const input = form.querySelector('input[name="comment"]');
       const text = input.value.trim();
@@ -486,110 +634,73 @@ function bindPostInteractions(scope) {
         return;
       }
 
-      addComment(form.dataset.commentForm, text);
+      await addComment(form.dataset.commentForm, text);
       form.reset();
     });
   });
 }
 
-function toggleLike(postId) {
-  const posts = getPosts();
-  const post = posts.find((entry) => entry.id === postId);
-  const currentUser = getCurrentUser();
-
-  if (!post) {
-    return;
-  }
-
-  const isLiking = !post.likes.includes(currentUser);
-  post.likes = isLiking
-    ? [...post.likes, currentUser]
-    : post.likes.filter((username) => username !== currentUser);
-
-  savePosts(posts);
-
-  if (isLiking && post.username !== currentUser) {
-    createNotification(post.username, "like", `${getDisplayName(currentUser)} liked your post.`, {
-      actor: currentUser,
-      postId
+async function toggleLike(postId) {
+  try {
+    await apiRequest(`/posts/${postId}/like`, {
+      method: "POST"
     });
+    await rerenderCurrentViews();
+  } catch (error) {
+    displayError(error);
   }
-
-  rerenderCurrentViews(post.username);
 }
 
-function toggleSave(postId) {
-  const posts = getPosts();
-  const post = posts.find((entry) => entry.id === postId);
-  const currentUser = getCurrentUser();
-
-  if (!post) {
-    return;
-  }
-
-  post.savedBy = post.savedBy.includes(currentUser)
-    ? post.savedBy.filter((username) => username !== currentUser)
-    : [...post.savedBy, currentUser];
-
-  savePosts(posts);
-  showToast(post.savedBy.includes(currentUser) ? "Post saved." : "Post removed from saved.");
-  rerenderCurrentViews(post.username);
-}
-
-function addComment(postId, text) {
-  const posts = getPosts();
-  const post = posts.find((entry) => entry.id === postId);
-  const currentUser = getCurrentUser();
-
-  if (!post) {
-    return;
-  }
-
-  post.comments.push({
-    id: createId(),
-    username: currentUser,
-    text,
-    timestamp: Date.now()
-  });
-
-  savePosts(posts);
-
-  if (post.username !== currentUser) {
-    createNotification(post.username, "comment", `${getDisplayName(currentUser)} commented on your post.`, {
-      actor: currentUser,
-      postId
+async function toggleSave(postId) {
+  try {
+    const payload = await apiRequest(`/posts/${postId}/save`, {
+      method: "POST"
     });
+    showToast(payload.saved ? "Post saved." : "Post removed from saved.");
+    await rerenderCurrentViews();
+  } catch (error) {
+    displayError(error);
   }
-
-  rerenderCurrentViews(post.username);
 }
 
-function deletePost(postId) {
-  const posts = getPosts();
-  const post = posts.find((entry) => entry.id === postId);
-
-  if (!post || post.username !== getCurrentUser()) {
-    showToast("Only the owner can delete this post.");
-    return;
+async function addComment(postId, text) {
+  try {
+    await apiRequest(`/posts/${postId}/comments`, {
+      method: "POST",
+      body: {
+        text
+      }
+    });
+    await rerenderCurrentViews();
+  } catch (error) {
+    displayError(error);
   }
-
-  savePosts(posts.filter((entry) => entry.id !== postId));
-  showToast("Post deleted.");
-  rerenderCurrentViews(post.username);
 }
 
-async function sharePost(postId) {
-  const post = getPosts().find((entry) => entry.id === postId);
-  if (!post) {
-    return;
+async function deletePost(postId) {
+  try {
+    await apiRequest(`/posts/${postId}`, {
+      method: "DELETE"
+    });
+    showToast("Post deleted.");
+    await rerenderCurrentViews();
+  } catch (error) {
+    displayError(error);
   }
+}
 
-  const author = getSafeUser(post.username);
-  const shareText = `Check out ${author.displayName || DEFAULT_DISPLAY_NAME} (@${post.username}) on Nova: ${post.caption || "New post"}`;
+async function sharePost(button) {
+  const author = button.dataset.shareAuthor || DEFAULT_DISPLAY_NAME;
+  const username = button.dataset.shareUsername || "nova";
+  const caption = button.dataset.shareCaption || "New post";
+  const shareText = `Check out ${author} (@${username}) on Nova: ${caption}`;
 
   if (navigator.share) {
     try {
-      await navigator.share({ title: "Nova Post", text: shareText });
+      await navigator.share({
+        title: "Nova Post",
+        text: shareText
+      });
       return;
     } catch (error) {
       if (error?.name === "AbortError") {
@@ -607,57 +718,67 @@ async function sharePost(postId) {
   showToast("Sharing is not supported in this browser.");
 }
 
-function renderStories(targetId, usernameFilter = null) {
+async function renderStories(targetId, usernameFilter = null) {
   const container = document.getElementById(targetId);
   if (!container) {
     return;
   }
 
-  const stories = getStories()
-    .filter((story) => (usernameFilter ? story.username === usernameFilter : true))
-    .sort((a, b) => b.timestamp - a.timestamp);
+  try {
+    const query = usernameFilter ? `?username=${encodeURIComponent(usernameFilter)}` : "";
+    const payload = await apiRequest(`/stories${query}`);
+    const stories = payload.stories || [];
 
-  if (!stories.length) {
-    container.innerHTML = `<div class="empty-state">No active stories right now.</div>`;
-    return;
+    appState.storyMap = new Map(stories.map((story) => [story.id, story]));
+
+    if (!stories.length) {
+      container.innerHTML = `<div class="empty-state">No active stories right now.</div>`;
+      return;
+    }
+
+    container.innerHTML = stories
+      .map((story) => {
+        const user = story.author || getFallbackUser(story.username);
+        const isOwner = story.username === getCurrentUser();
+        return `
+          <div class="story-tile">
+            <button class="story-item" data-story-id="${story.id}">
+              <span class="story-ring">
+                <img class="story-thumb" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
+              </span>
+              <span class="story-label">${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</span>
+            </button>
+            ${isOwner ? `<button class="story-delete" data-delete-story="${story.id}">Delete</button>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    container.querySelectorAll("[data-story-id]").forEach((button) => {
+      button.addEventListener("click", () => {
+        openStoryViewer(button.dataset.storyId);
+      });
+    });
+
+    container.querySelectorAll("[data-delete-story]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        await deleteStory(button.dataset.deleteStory);
+      });
+    });
+  } catch (error) {
+    container.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to load stories.")}</div>`;
   }
-
-  container.innerHTML = stories
-    .map((story) => {
-      const user = getSafeUser(story.username);
-      const isOwner = story.username === getCurrentUser();
-      return `
-        <div class="story-tile">
-          <button class="story-item" data-story-id="${story.id}">
-            <span class="story-ring">
-              <img class="story-thumb" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(story.username)} avatar" />
-            </span>
-            <span class="story-label">${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</span>
-          </button>
-          ${isOwner ? `<button class="story-delete" data-delete-story="${story.id}">Delete</button>` : ""}
-        </div>
-      `;
-    })
-    .join("");
-
-  container.querySelectorAll("[data-story-id]").forEach((button) => {
-    button.addEventListener("click", () => openStoryViewer(button.dataset.storyId));
-  });
-
-  container.querySelectorAll("[data-delete-story]").forEach((button) => {
-    button.addEventListener("click", () => deleteStory(button.dataset.deleteStory));
-  });
 }
 
 function openStoryViewer(storyId) {
-  const story = getStories().find((entry) => entry.id === storyId);
+  const story = appState.storyMap.get(storyId);
   const viewer = document.getElementById("storyViewer");
 
   if (!story || !viewer) {
     return;
   }
 
-  const user = getSafeUser(story.username);
+  const user = story.author || getFallbackUser(story.username);
   const isOwner = story.username === getCurrentUser();
 
   viewer.classList.remove("hidden");
@@ -665,10 +786,10 @@ function openStoryViewer(storyId) {
     <div class="story-viewer-content glass-card fade-up">
       <div class="row-between">
         <div class="post-author">
-          <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(story.username)} avatar" />
+          <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
           <div>
             <h3>${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</h3>
-            <p class="meta-text">@${escapeHtml(story.username)}</p>
+            <p class="meta-text">@${escapeHtml(user.username)}</p>
             <p class="timestamp">${formatTimestamp(story.timestamp)}</p>
           </div>
         </div>
@@ -680,15 +801,15 @@ function openStoryViewer(storyId) {
       <div class="story-viewer-media">
         ${
           story.mediaType === "video"
-            ? `<video class="post-media" controls autoplay src="${escapeAttribute(story.mediaData)}"></video>`
-            : `<img class="post-media" src="${escapeAttribute(story.mediaData)}" alt="Story by ${escapeAttribute(story.username)}" />`
+            ? `<video class="post-media" controls autoplay src="${escapeAttribute(story.mediaUrl)}"></video>`
+            : `<img class="post-media" src="${escapeAttribute(story.mediaUrl)}" alt="Story by ${escapeAttribute(user.username)}" />`
         }
       </div>
     </div>
   `;
 
-  viewer.querySelector("[data-delete-story-view]")?.addEventListener("click", () => {
-    deleteStory(story.id);
+  viewer.querySelector("[data-delete-story-view]")?.addEventListener("click", async () => {
+    await deleteStory(story.id);
     viewer.classList.add("hidden");
     viewer.innerHTML = "";
   });
@@ -705,112 +826,111 @@ function openStoryViewer(storyId) {
   );
 }
 
-function deleteStory(storyId) {
-  const stories = getStories();
-  const story = stories.find((entry) => entry.id === storyId);
-
-  if (!story || story.username !== getCurrentUser()) {
-    showToast("Only the owner can delete this story.");
-    return;
+async function deleteStory(storyId) {
+  try {
+    await apiRequest(`/stories/${storyId}`, {
+      method: "DELETE"
+    });
+    showToast("Story deleted.");
+    await rerenderCurrentViews();
+  } catch (error) {
+    displayError(error);
   }
-
-  saveStories(stories.filter((entry) => entry.id !== storyId));
-  showToast("Story deleted.");
-  rerenderCurrentViews(story.username);
 }
 
-function renderProfilePage() {
+async function renderProfilePage() {
   const currentUser = getCurrentUser();
   const requestedUser = new URLSearchParams(window.location.search).get("user") || currentUser;
-  const profileUser = findUserByUsername(requestedUser);
-  const isCurrentUser = requestedUser === currentUser;
   const card = document.getElementById("profileCard");
   const title = document.getElementById("profileHeading");
+  const storyLabel = document.getElementById("profileStoryLabel");
 
-  if (!profileUser || !card || !title) {
-    showToast("Profile not found.");
-    window.location.href = "search.html";
+  if (!requestedUser || !card || !title || !storyLabel) {
     return;
   }
 
-  const userPosts = getPosts().filter((post) => post.username === profileUser.username);
-  const userStories = getStories().filter((story) => story.username === profileUser.username);
-  const savedPosts = getPosts().filter((post) => post.savedBy.includes(profileUser.username));
+  try {
+    const payload = await apiRequest(`/users/${encodeURIComponent(requestedUser)}`);
+    const profileUser = payload.user;
+    const isCurrentUser = payload.isCurrentUser;
 
-  title.textContent = isCurrentUser ? "Your Profile" : `${profileUser.displayName || DEFAULT_DISPLAY_NAME}`;
-  document.getElementById("profileStoryLabel").textContent = isCurrentUser
-    ? "Your active stories"
-    : `Active stories from ${profileUser.displayName || DEFAULT_DISPLAY_NAME}`;
+    title.textContent = isCurrentUser ? "Your Profile" : `${profileUser.displayName || DEFAULT_DISPLAY_NAME}`;
+    storyLabel.textContent = isCurrentUser
+      ? "Your active stories"
+      : `Active stories from ${profileUser.displayName || DEFAULT_DISPLAY_NAME}`;
 
-  card.innerHTML = `
-    <div class="profile-summary">
-      <div class="profile-avatar-wrap">
-        <div class="profile-avatar-shell">
-          <img class="profile-avatar" src="${escapeAttribute(profileUser.avatar)}" alt="${escapeAttribute(profileUser.username)} avatar" />
+    card.innerHTML = `
+      <div class="profile-summary">
+        <div class="profile-avatar-wrap">
+          <div class="profile-avatar-shell">
+            <img class="profile-avatar" src="${escapeAttribute(profileUser.avatar)}" alt="${escapeAttribute(profileUser.username)} avatar" />
+          </div>
+          <div>
+            <p class="eyebrow">Profile</p>
+            <h2>${escapeHtml(profileUser.displayName || DEFAULT_DISPLAY_NAME)}</h2>
+            <p class="meta-text">@${escapeHtml(profileUser.username)}</p>
+            <p class="profile-bio">${escapeHtml(profileUser.bio || DEFAULT_BIO)}</p>
+          </div>
         </div>
-        <div>
-          <p class="eyebrow">Profile</p>
-          <h2>${escapeHtml(profileUser.displayName || DEFAULT_DISPLAY_NAME)}</h2>
-          <p class="meta-text">@${escapeHtml(profileUser.username)}</p>
-          <p class="profile-bio">${escapeHtml(profileUser.bio || DEFAULT_BIO)}</p>
+
+        <div class="profile-stats">
+          <div class="stat-chip">${payload.counts.posts} Posts</div>
+          <div class="stat-chip">${payload.counts.stories} Stories</div>
+          ${isCurrentUser ? `<div class="stat-chip">${payload.counts.saved} Saved</div>` : ""}
         </div>
       </div>
 
-      <div class="profile-stats">
-        <div class="stat-chip">${userPosts.length} Posts</div>
-        <div class="stat-chip">${userStories.length} Stories</div>
-        ${isCurrentUser ? `<div class="stat-chip">${savedPosts.length} Saved</div>` : ""}
-      </div>
-    </div>
-
-    ${
-      isCurrentUser
-        ? `
-          <div class="profile-edit">
-            <div class="section-header">
-              <h3>Edit Profile</h3>
-              <p>Update your avatar, display name, and bio anytime.</p>
+      ${
+        isCurrentUser
+          ? `
+            <div class="profile-edit">
+              <div class="section-header">
+                <h3>Edit Profile</h3>
+                <p>Update your avatar, display name, and bio anytime.</p>
+              </div>
+              <label class="avatar-button" for="avatarInput">Change Profile Image</label>
+              <input id="avatarInput" type="file" accept="image/*" class="hidden" />
+              <label class="field">
+                <span>Display Name</span>
+                <input id="displayNameInput" type="text" value="${escapeAttribute(profileUser.displayName || DEFAULT_DISPLAY_NAME)}" maxlength="40" />
+              </label>
+              <label class="field">
+                <span>Bio</span>
+                <textarea id="bioInput" rows="4" placeholder="Write something about yourself...">${escapeHtml(profileUser.bio || "")}</textarea>
+              </label>
+              <button id="saveProfileBtn" class="btn-primary">Save Profile</button>
             </div>
-            <label class="avatar-button" for="avatarInput">Change Profile Image</label>
-            <input id="avatarInput" type="file" accept="image/*" class="hidden" />
-            <label class="field">
-              <span>Display Name</span>
-              <input id="displayNameInput" type="text" value="${escapeAttribute(profileUser.displayName || DEFAULT_DISPLAY_NAME)}" maxlength="40" />
-            </label>
-            <label class="field">
-              <span>Bio</span>
-              <textarea id="bioInput" rows="4" placeholder="Write something about yourself...">${escapeHtml(profileUser.bio || "")}</textarea>
-            </label>
-            <button id="saveProfileBtn" class="btn-primary">Save Profile</button>
-          </div>
-        `
-        : `
-          <div class="profile-actions">
-            <a class="btn-primary" href="messages.html?user=${encodeURIComponent(profileUser.username)}">Message</a>
-          </div>
-        `
-    }
-  `;
+          `
+          : `
+            <div class="profile-actions">
+              <a class="btn-primary" href="messages.html?user=${encodeURIComponent(profileUser.username)}">Message</a>
+            </div>
+          `
+      }
+    `;
 
-  if (isCurrentUser) {
-    bindProfileEditor(profileUser.username);
-  }
-
-  renderStories("profileStories", profileUser.username);
-  renderFeed("profilePosts", profileUser.username, false);
-
-  const savedSection = document.getElementById("savedPostsSection");
-  if (savedSection) {
     if (isCurrentUser) {
-      savedSection.classList.remove("hidden");
-      renderFeed("savedPosts", null, true);
-    } else {
-      savedSection.classList.add("hidden");
+      bindProfileEditor();
     }
+
+    await Promise.all([renderStories("profileStories", profileUser.username), renderFeed("profilePosts", profileUser.username, false)]);
+
+    const savedSection = document.getElementById("savedPostsSection");
+    if (savedSection) {
+      if (isCurrentUser) {
+        savedSection.classList.remove("hidden");
+        await renderFeed("savedPosts", null, true);
+      } else {
+        savedSection.classList.add("hidden");
+      }
+    }
+  } catch (error) {
+    displayError(error, "Profile not found.");
+    window.location.href = "search.html";
   }
 }
 
-function bindProfileEditor(username) {
+function bindProfileEditor() {
   const avatarInput = document.getElementById("avatarInput");
   const displayNameInput = document.getElementById("displayNameInput");
   const bioInput = document.getElementById("bioInput");
@@ -828,23 +948,27 @@ function bindProfileEditor(username) {
       return;
     }
 
-    const users = getUsers();
-    const user = users.find((entry) => entry.username === username);
+    const formData = new FormData();
+    formData.append("displayName", displayName);
+    formData.append("bio", bioInput.value.trim());
 
-    if (!user) {
-      return;
+    if (avatarInput?.files?.[0]) {
+      formData.append("avatar", avatarInput.files[0]);
     }
 
-    user.displayName = displayName;
-    user.bio = bioInput.value.trim() || DEFAULT_BIO;
+    try {
+      const payload = await apiRequest("/users/me", {
+        method: "PATCH",
+        body: formData,
+        isFormData: true
+      });
 
-    if (avatarInput.files[0]) {
-      user.avatar = await readFileAsDataUrl(avatarInput.files[0]);
+      appState.currentUser = payload.user;
+      showToast("Profile updated.");
+      await renderProfilePage();
+    } catch (error) {
+      displayError(error);
     }
-
-    saveUsers(users);
-    showToast("Profile updated.");
-    renderProfilePage();
   });
 }
 
@@ -854,121 +978,102 @@ function bindSearch() {
     return;
   }
 
-  input.addEventListener("input", () => {
-    renderSearchResults(input.value.trim());
+  input.addEventListener("input", async () => {
+    await renderSearchResults(input.value.trim());
   });
 }
 
-function renderSearchResults(query) {
+async function renderSearchResults(query) {
   const resultsNode = document.getElementById("searchResults");
   if (!resultsNode) {
     return;
   }
 
-  const users = getUsers();
-  const normalized = query.toLowerCase();
-  const matches = users.filter((user) => {
-    if (!normalized) {
-      return true;
+  try {
+    const payload = await apiRequest(`/users/search?q=${encodeURIComponent(query)}`);
+    const users = payload.users || [];
+
+    if (!users.length) {
+      resultsNode.innerHTML = `<div class="empty-state">No users found for that search.</div>`;
+      return;
     }
 
-    return user.username.toLowerCase().includes(normalized) || (user.displayName || "").toLowerCase().includes(normalized);
-  });
-
-  if (!users.length) {
-    resultsNode.innerHTML = `<div class="empty-state">No users exist yet. Create an account to get started.</div>`;
-    return;
-  }
-
-  if (!matches.length) {
-    resultsNode.innerHTML = `<div class="empty-state">No users found for that search.</div>`;
-    return;
-  }
-
-  resultsNode.innerHTML = matches
-    .map(
-      (user) => `
-        <div class="search-result fade-up">
-          <div class="post-author">
-            <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
-            <div>
-              <a href="profile.html?user=${encodeURIComponent(user.username)}">${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</a>
-              <p class="meta-text">@${escapeHtml(user.username)}</p>
-              <p class="meta-text">${escapeHtml(user.bio || DEFAULT_BIO)}</p>
+    resultsNode.innerHTML = users
+      .map(
+        (user) => `
+          <div class="search-result fade-up">
+            <div class="post-author">
+              <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
+              <div>
+                <a href="profile.html?user=${encodeURIComponent(user.username)}">${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</a>
+                <p class="meta-text">@${escapeHtml(user.username)}</p>
+                <p class="meta-text">${escapeHtml(user.bio || DEFAULT_BIO)}</p>
+              </div>
+            </div>
+            <div class="result-actions">
+              <a class="btn-secondary inline-link" href="profile.html?user=${encodeURIComponent(user.username)}">Open</a>
+              <a class="btn-secondary inline-link" href="messages.html?user=${encodeURIComponent(user.username)}">Message</a>
             </div>
           </div>
-          <div class="result-actions">
-            <a class="btn-secondary inline-link" href="profile.html?user=${encodeURIComponent(user.username)}">Open</a>
-            <a class="btn-secondary inline-link" href="messages.html?user=${encodeURIComponent(user.username)}">Message</a>
-          </div>
-        </div>
-      `
-    )
-    .join("");
+        `
+      )
+      .join("");
+  } catch (error) {
+    resultsNode.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to load search results.")}</div>`;
+  }
 }
 
-function renderNotificationPanel() {
+async function renderNotificationPanel() {
   const node = document.getElementById("notificationList");
   const badge = document.getElementById("notificationBadge");
-  const notifications = getNotificationsForUser(getCurrentUser()).sort((a, b) => b.timestamp - a.timestamp);
-  const unreadCount = notifications.filter((entry) => !entry.read).length;
 
-  if (badge) {
+  if (!node || !badge) {
+    return;
+  }
+
+  try {
+    const payload = await apiRequest("/notifications");
+    const notifications = payload.notifications || [];
+    const unreadCount = payload.unreadCount || 0;
+
     badge.textContent = unreadCount ? `${unreadCount} new` : "All caught up";
-  }
 
-  if (!node) {
-    return;
-  }
-
-  if (!notifications.length) {
-    node.innerHTML = `<div class="empty-state">No notifications yet. Activity will appear here.</div>`;
-    return;
-  }
-
-  node.innerHTML = notifications
-    .slice(0, 8)
-    .map(
-      (notification) => `
-        <div class="notification-item ${notification.read ? "" : "is-unread"}">
-          <p>${escapeHtml(notification.text)}</p>
-          <p class="timestamp">${formatTimestamp(notification.timestamp)}</p>
-        </div>
-      `
-    )
-    .join("");
-
-  markNotificationsAsRead();
-}
-
-function createNotification(targetUsername, type, text, meta = {}) {
-  const notifications = getNotifications();
-  notifications.unshift({
-    id: createId(),
-    targetUsername,
-    type,
-    text,
-    meta,
-    read: false,
-    timestamp: Date.now()
-  });
-  saveNotifications(notifications);
-}
-
-function markNotificationsAsRead() {
-  const currentUser = getCurrentUser();
-  const notifications = getNotifications();
-  let changed = false;
-
-  notifications.forEach((entry) => {
-    if (entry.targetUsername === currentUser && !entry.read) {
-      entry.read = true;
-      changed = true;
+    if (!notifications.length) {
+      node.innerHTML = `<div class="empty-state">No notifications yet. Activity will appear here.</div>`;
+      return;
     }
-  });
 
-  if (changed) {
-    saveNotifications(notifications);
+    node.innerHTML = notifications
+      .slice(0, 8)
+      .map(
+        (notification) => `
+          <div class="notification-item ${notification.read ? "" : "is-unread"}">
+            <p>${escapeHtml(notification.text)}</p>
+            <p class="timestamp">${formatTimestamp(notification.timestamp)}</p>
+          </div>
+        `
+      )
+      .join("");
+
+    if (unreadCount) {
+      await markNotificationsAsRead();
+      badge.textContent = "All caught up";
+      node.querySelectorAll(".notification-item").forEach((item) => {
+        item.classList.remove("is-unread");
+      });
+    }
+  } catch (error) {
+    node.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to load notifications.")}</div>`;
+  }
+}
+
+async function markNotificationsAsRead() {
+  try {
+    await apiRequest("/notifications/read", {
+      method: "POST"
+    });
+  } catch (error) {
+    console.error("Failed to mark notifications as read:", error.message);
   }
 }
 
@@ -978,179 +1083,194 @@ function bindMessageSearch() {
     return;
   }
 
-  input.addEventListener("input", () => {
-    renderChatStarterResults(input.value.trim());
+  input.addEventListener("input", async () => {
+    await renderChatStarterResults(input.value.trim());
   });
 }
 
-function renderMessagesPage() {
-  renderRecentChats();
-  renderChatStarterResults("");
-  openRequestedChat();
+async function renderMessagesPage(preferredChatId = null) {
+  await renderRecentChats();
+  await renderChatStarterResults(document.getElementById("messageSearchInput")?.value.trim() || "");
+  await openRequestedChat(preferredChatId);
 }
 
-function renderRecentChats() {
-  const currentUser = getCurrentUser();
+async function renderRecentChats() {
   const node = document.getElementById("recentChats");
   if (!node) {
     return;
   }
 
-  const chats = getChatsForUser(currentUser)
-    .sort((a, b) => getLastMessageTimestamp(b) - getLastMessageTimestamp(a));
+  try {
+    const payload = await apiRequest("/chats");
+    const chats = payload.chats || [];
+    appState.chatSummaries = chats;
 
-  if (!chats.length) {
-    node.innerHTML = `<div class="empty-state">No chats yet. Search for someone to start messaging.</div>`;
-    return;
-  }
+    if (!chats.length) {
+      node.innerHTML = `<div class="empty-state">No chats yet. Search for someone to start messaging.</div>`;
+      return;
+    }
 
-  node.innerHTML = chats
-    .map((chat) => {
-      const partner = getChatPartner(chat, currentUser);
-      const lastMessage = chat.messages[chat.messages.length - 1];
-      return `
-        <button class="chat-list-item ${isActiveChat(chat.id) ? "active" : ""}" data-open-chat="${chat.id}">
-          <div class="post-author">
-            <img class="mini-avatar" src="${escapeAttribute(partner.avatar)}" alt="${escapeAttribute(partner.username)} avatar" />
-            <div>
-              <strong>${escapeHtml(partner.displayName || DEFAULT_DISPLAY_NAME)}</strong>
-              <p class="meta-text">@${escapeHtml(partner.username)}</p>
-              <p class="meta-text">${escapeHtml(lastMessage?.text || "No messages yet")}</p>
+    node.innerHTML = chats
+      .map((chat) => {
+        const partner = chat.partner || getFallbackUser("");
+        const lastMessage = chat.lastMessage;
+        return `
+          <button class="chat-list-item ${appState.activeChatId === chat.id ? "active" : ""}" data-open-chat="${chat.id}">
+            <div class="post-author">
+              <img class="mini-avatar" src="${escapeAttribute(partner.avatar)}" alt="${escapeAttribute(partner.username)} avatar" />
+              <div>
+                <strong>${escapeHtml(partner.displayName || DEFAULT_DISPLAY_NAME)}</strong>
+                <p class="meta-text">@${escapeHtml(partner.username)}</p>
+                <p class="meta-text">${escapeHtml(lastMessage?.text || "No messages yet")}</p>
+              </div>
             </div>
-          </div>
-          <span class="timestamp">${lastMessage ? formatShortTime(lastMessage.timestamp) : ""}</span>
-        </button>
-      `;
-    })
-    .join("");
+            <span class="timestamp">${lastMessage ? formatShortTime(lastMessage.timestamp) : ""}</span>
+          </button>
+        `;
+      })
+      .join("");
 
-  node.querySelectorAll("[data-open-chat]").forEach((button) => {
-    button.addEventListener("click", () => openChatById(button.dataset.openChat));
-  });
+    node.querySelectorAll("[data-open-chat]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        await openChatById(button.dataset.openChat);
+      });
+    });
+  } catch (error) {
+    node.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to load chats.")}</div>`;
+  }
 }
 
-function renderChatStarterResults(query) {
+async function renderChatStarterResults(query) {
   const node = document.getElementById("chatSearchResults");
   if (!node) {
     return;
   }
 
-  const currentUser = getCurrentUser();
-  const normalized = query.toLowerCase();
-  const matches = getUsers()
-    .filter((user) => user.username !== currentUser)
-    .filter((user) => {
-      if (!normalized) {
-        return true;
-      }
+  try {
+    const payload = await apiRequest(`/users/search?q=${encodeURIComponent(query)}`);
+    const matches = (payload.users || [])
+      .filter((user) => user.username !== getCurrentUser())
+      .slice(0, 8);
 
-      return user.username.toLowerCase().includes(normalized) || (user.displayName || "").toLowerCase().includes(normalized);
-    })
-    .slice(0, 8);
+    if (!matches.length) {
+      node.innerHTML = `<div class="empty-state">No users found. Try another name.</div>`;
+      return;
+    }
 
-  if (!matches.length) {
-    node.innerHTML = `<div class="empty-state">No users found. Try another name.</div>`;
+    node.innerHTML = matches
+      .map(
+        (user) => `
+          <button class="search-result chat-search-item" data-start-chat="${user.username}">
+            <div class="post-author">
+              <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
+              <div>
+                <strong>${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</strong>
+                <p class="meta-text">@${escapeHtml(user.username)}</p>
+              </div>
+            </div>
+            <span class="btn-secondary inline-link">Chat</span>
+          </button>
+        `
+      )
+      .join("");
+
+    node.querySelectorAll("[data-start-chat]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const chat = await getOrCreateChat(button.dataset.startChat);
+        if (chat) {
+          await renderRecentChats();
+          await openChatById(chat.id);
+        }
+      });
+    });
+  } catch (error) {
+    node.innerHTML = `<div class="empty-state">${escapeHtml(error.message || "Unable to search users.")}</div>`;
+  }
+}
+
+async function openRequestedChat(preferredChatId = null) {
+  if (preferredChatId) {
+    await openChatById(preferredChatId);
     return;
   }
 
-  node.innerHTML = matches
-    .map(
-      (user) => `
-        <button class="search-result chat-search-item" data-start-chat="${user.username}">
-          <div class="post-author">
-            <img class="mini-avatar" src="${escapeAttribute(user.avatar)}" alt="${escapeAttribute(user.username)} avatar" />
-            <div>
-              <strong>${escapeHtml(user.displayName || DEFAULT_DISPLAY_NAME)}</strong>
-              <p class="meta-text">@${escapeHtml(user.username)}</p>
-            </div>
-          </div>
-          <span class="btn-secondary inline-link">Chat</span>
-        </button>
-      `
-    )
-    .join("");
-
-  node.querySelectorAll("[data-start-chat]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const chat = getOrCreateChat(getCurrentUser(), button.dataset.startChat);
-      renderRecentChats();
-      openChatById(chat.id);
-    });
-  });
-}
-
-function openRequestedChat() {
   const params = new URLSearchParams(window.location.search);
   const username = params.get("user");
   const chatId = params.get("chat");
 
   if (username) {
-    const chat = getOrCreateChat(getCurrentUser(), username);
-    openChatById(chat.id);
+    const chat = await getOrCreateChat(username);
+    if (chat) {
+      await openChatById(chat.id);
+    }
     return;
   }
 
   if (chatId) {
-    openChatById(chatId);
+    await openChatById(chatId);
     return;
   }
 
-  const firstChat = getChatsForUser(getCurrentUser())
-    .sort((a, b) => getLastMessageTimestamp(b) - getLastMessageTimestamp(a))[0];
-
+  const firstChat = appState.chatSummaries?.[0];
   if (firstChat) {
-    openChatById(firstChat.id);
+    await openChatById(firstChat.id);
   } else {
     renderEmptyChat();
   }
 }
 
-function openChatById(chatId) {
-  const chat = getChats().find((entry) => entry.id === chatId);
-  const currentUser = getCurrentUser();
+async function openChatById(chatId) {
   const thread = document.getElementById("chatThread");
   const header = document.getElementById("chatHeader");
   const form = document.getElementById("chatForm");
 
-  if (!chat || !thread || !header || !form) {
+  if (!chatId || !thread || !header || !form) {
     return;
   }
 
-  const partner = getChatPartner(chat, currentUser);
-  setActiveChatId(chat.id);
+  try {
+    const payload = await apiRequest(`/chats/${chatId}`);
+    const chat = payload.chat;
+    const partner = chat.partner || getFallbackUser("");
 
-  header.innerHTML = `
-    <div class="post-author">
-      <img class="mini-avatar" src="${escapeAttribute(partner.avatar)}" alt="${escapeAttribute(partner.username)} avatar" />
-      <div>
-        <h3>${escapeHtml(partner.displayName || DEFAULT_DISPLAY_NAME)}</h3>
-        <p class="meta-text">@${escapeHtml(partner.username)}</p>
+    appState.activeChatId = chat.id;
+
+    header.innerHTML = `
+      <div class="post-author">
+        <img class="mini-avatar" src="${escapeAttribute(partner.avatar)}" alt="${escapeAttribute(partner.username)} avatar" />
+        <div>
+          <h3>${escapeHtml(partner.displayName || DEFAULT_DISPLAY_NAME)}</h3>
+          <p class="meta-text">@${escapeHtml(partner.username)}</p>
+        </div>
       </div>
-    </div>
-  `;
+    `;
 
-  thread.innerHTML = chat.messages.length
-    ? chat.messages
-        .map((message) => {
-          const sender = getSafeUser(message.sender);
-          const own = message.sender === currentUser;
-          return `
-            <div class="message-row ${own ? "own" : ""}">
-              <div class="message-bubble ${own ? "own" : ""}">
-                <strong>${escapeHtml(sender.displayName || DEFAULT_DISPLAY_NAME)}</strong>
-                <p>${escapeHtml(message.text)}</p>
-                <span class="timestamp">${formatTimestamp(message.timestamp)}</span>
+    thread.innerHTML = chat.messages.length
+      ? chat.messages
+          .map((message) => {
+            const sender = message.author || getFallbackUser(message.sender);
+            return `
+              <div class="message-row ${message.own ? "own" : ""}">
+                <div class="message-bubble ${message.own ? "own" : ""}">
+                  <strong>${escapeHtml(sender.displayName || DEFAULT_DISPLAY_NAME)}</strong>
+                  <p>${escapeHtml(message.text)}</p>
+                  <span class="timestamp">${formatTimestamp(message.timestamp)}</span>
+                </div>
               </div>
-            </div>
-          `;
-        })
-        .join("")
-    : `<div class="empty-state">No messages yet. Send the first one.</div>`;
+            `;
+          })
+          .join("")
+      : `<div class="empty-state">No messages yet. Send the first one.</div>`;
 
-  form.dataset.chatId = chat.id;
-  thread.scrollTop = thread.scrollHeight;
-  bindChatForm();
-  renderRecentChats();
+    form.dataset.chatId = chat.id;
+    thread.dataset.activeChatId = chat.id;
+    thread.scrollTop = thread.scrollHeight;
+    bindChatForm();
+    await renderRecentChats();
+  } catch (error) {
+    displayError(error);
+    renderEmptyChat();
+  }
 }
 
 function renderEmptyChat() {
@@ -1158,12 +1278,15 @@ function renderEmptyChat() {
   const thread = document.getElementById("chatThread");
   const form = document.getElementById("chatForm");
 
+  appState.activeChatId = "";
+
   if (header) {
     header.innerHTML = `<div><h3>Select a chat</h3><p class="meta-text">Search for a user to begin messaging.</p></div>`;
   }
 
   if (thread) {
     thread.innerHTML = `<div class="empty-state">Your messages will appear here.</div>`;
+    thread.dataset.activeChatId = "";
   }
 
   if (form) {
@@ -1178,7 +1301,7 @@ function bindChatForm() {
   }
 
   form.dataset.bound = "true";
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const chatId = form.dataset.chatId;
     const input = form.querySelector('input[name="message"]');
@@ -1194,229 +1317,126 @@ function bindChatForm() {
       return;
     }
 
-    sendMessage(chatId, text);
+    await sendMessage(chatId, text);
     input.value = "";
   });
 }
 
-function sendMessage(chatId, text) {
-  const chats = getChats();
-  const chat = chats.find((entry) => entry.id === chatId);
-  const currentUser = getCurrentUser();
-
-  if (!chat) {
-    return;
-  }
-
-  const recipient = chat.participants.find((username) => username !== currentUser);
-  chat.messages.push({
-    id: createId(),
-    sender: currentUser,
-    text,
-    timestamp: Date.now()
-  });
-
-  saveChats(chats);
-
-  if (recipient) {
-    createNotification(recipient, "message", `${getDisplayName(currentUser)} sent you a new message.`, {
-      actor: currentUser,
-      chatId
+async function sendMessage(chatId, text) {
+  try {
+    await apiRequest(`/chats/${chatId}/messages`, {
+      method: "POST",
+      body: {
+        text
+      }
     });
-  }
 
-  openChatById(chatId);
-}
-
-function getOrCreateChat(userA, userB) {
-  const chats = getChats();
-  let chat = chats.find((entry) => hasSameParticipants(entry.participants, [userA, userB]));
-
-  if (!chat) {
-    chat = {
-      id: createId(),
-      participants: [userA, userB].sort(),
-      messages: []
-    };
-    chats.push(chat);
-    saveChats(chats);
-  }
-
-  return chat;
-}
-
-function renderEmptyStateIfMissing(id, message) {
-  const node = document.getElementById(id);
-  if (node && !node.innerHTML.trim()) {
-    node.innerHTML = `<div class="empty-state">${message}</div>`;
+    await openChatById(chatId);
+  } catch (error) {
+    displayError(error);
   }
 }
 
-function purgeExpiredStories() {
-  const now = Date.now();
-  const activeStories = getStories().filter((story) => now - story.timestamp < STORY_TTL);
-  saveStories(activeStories);
+async function getOrCreateChat(username) {
+  try {
+    const payload = await apiRequest("/chats", {
+      method: "POST",
+      body: {
+        username
+      }
+    });
+
+    return payload.chat || null;
+  } catch (error) {
+    displayError(error);
+    return null;
+  }
 }
 
-function rerenderCurrentViews(profileUsername) {
+async function rerenderCurrentViews() {
   const page = getPageName();
 
   if (page === "home.html") {
-    renderStories("storyBar");
-    renderFeed("feedList");
-    renderNotificationPanel();
+    await Promise.all([renderStories("storyBar"), renderFeed("feedList"), renderNotificationPanel(), renderHomeWelcome()]);
   }
 
   if (page === "profile.html") {
-    renderProfilePage();
+    await renderProfilePage();
   }
 
   if (page === "search.html") {
-    renderSearchResults(document.getElementById("searchInput")?.value.trim() || "");
+    await renderSearchResults(document.getElementById("searchInput")?.value.trim() || "");
   }
 
   if (page === "messages.html") {
-    renderMessagesPage();
-  }
-
-  if (profileUsername && page !== "profile.html") {
-    renderEmptyStateIfMissing("profilePosts", "No posts found.");
-  }
-}
-
-function getUsers() {
-  return parseStoredArray(STORAGE_KEYS.users).map(normalizeUser);
-}
-
-function saveUsers(users) {
-  localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(users));
-}
-
-function getPosts() {
-  return parseStoredArray(STORAGE_KEYS.posts).map((post) => ({
-    ...post,
-    likes: Array.isArray(post.likes) ? post.likes : [],
-    comments: Array.isArray(post.comments) ? post.comments : [],
-    savedBy: Array.isArray(post.savedBy) ? post.savedBy : []
-  }));
-}
-
-function savePosts(posts) {
-  localStorage.setItem(STORAGE_KEYS.posts, JSON.stringify(posts));
-}
-
-function getStories() {
-  return parseStoredArray(STORAGE_KEYS.stories);
-}
-
-function saveStories(stories) {
-  localStorage.setItem(STORAGE_KEYS.stories, JSON.stringify(stories));
-}
-
-function getChats() {
-  return parseStoredArray(STORAGE_KEYS.chats).map((chat) => ({
-    ...chat,
-    participants: Array.isArray(chat.participants) ? chat.participants : [],
-    messages: Array.isArray(chat.messages) ? chat.messages : []
-  }));
-}
-
-function saveChats(chats) {
-  localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(chats));
-}
-
-function getNotifications() {
-  return parseStoredArray(STORAGE_KEYS.notifications);
-}
-
-function saveNotifications(notifications) {
-  localStorage.setItem(STORAGE_KEYS.notifications, JSON.stringify(notifications));
-}
-
-function getNotificationsForUser(username) {
-  return getNotifications().filter((entry) => entry.targetUsername === username);
-}
-
-function parseStoredArray(key) {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    return [];
+    await renderMessagesPage(appState.activeChatId || null);
   }
 }
 
 function getCurrentUser() {
-  return localStorage.getItem(STORAGE_KEYS.currentUser) || "";
+  return appState.currentUser?.username || "";
 }
 
-function setCurrentUser(username) {
-  localStorage.setItem(STORAGE_KEYS.currentUser, username);
+function getCurrentUserProfile() {
+  return appState.currentUser;
 }
 
-function findUserByUsername(username) {
-  return getUsers().find((entry) => entry.username === username) || null;
-}
-
-function getSafeUser(username) {
-  return (
-    findUserByUsername(username) || {
-      username: username || "unknown",
-      passwordHash: "",
-      displayName: username || DEFAULT_DISPLAY_NAME,
-      bio: DEFAULT_BIO,
-      avatar: DEFAULT_AVATAR,
-      createdAt: Date.now()
-    }
-  );
-}
-
-function normalizeUser(user) {
+function getFallbackUser(username) {
   return {
-    username: user.username,
-    passwordHash: user.passwordHash || "",
-    displayName: user.displayName || user.username || DEFAULT_DISPLAY_NAME,
-    bio: user.bio || DEFAULT_BIO,
-    avatar: user.avatar || DEFAULT_AVATAR,
-    createdAt: user.createdAt || Date.now()
+    username: username || "unknown",
+    displayName: username || DEFAULT_DISPLAY_NAME,
+    bio: DEFAULT_BIO,
+    avatar: DEFAULT_AVATAR,
+    createdAt: Date.now()
   };
 }
 
-function getDisplayName(username) {
-  return getSafeUser(username).displayName || username || DEFAULT_DISPLAY_NAME;
-}
+async function apiRequest(path, options = {}) {
+  const {
+    method = "GET",
+    body = null,
+    isFormData = false,
+    skipUnauthorized = false
+  } = options;
+  const headers = {};
+  const requestConfig = {
+    method,
+    credentials: "include",
+    headers
+  };
 
-function createId() {
-  return `id-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function hasSameParticipants(left, right) {
-  const a = [...left].sort().join("|");
-  const b = [...right].sort().join("|");
-  return a === b;
-}
-
-function getChatsForUser(username) {
-  return getChats().filter((chat) => chat.participants.includes(username));
-}
-
-function getChatPartner(chat, currentUser) {
-  return getSafeUser(chat.participants.find((username) => username !== currentUser));
-}
-
-function getLastMessageTimestamp(chat) {
-  return chat.messages[chat.messages.length - 1]?.timestamp || 0;
-}
-
-function setActiveChatId(chatId) {
-  const thread = document.getElementById("chatThread");
-  if (thread) {
-    thread.dataset.activeChatId = chatId;
+  if (body instanceof FormData || isFormData) {
+    requestConfig.body = body;
+  } else if (body !== null) {
+    headers["Content-Type"] = "application/json";
+    requestConfig.body = JSON.stringify(body);
   }
-}
 
-function isActiveChat(chatId) {
-  return document.getElementById("chatThread")?.dataset.activeChatId === chatId;
+  const response = await fetch(`${API_BASE_URL}${path}`, requestConfig);
+  let payload = null;
+
+  try {
+    payload = await response.json();
+  } catch (error) {
+    payload = null;
+  }
+
+  if (response.status === 401 && !skipUnauthorized) {
+    appState.currentUser = null;
+    disconnectRealtime();
+
+    if (!isPublicPage()) {
+      window.location.href = "index.html";
+    }
+
+    throw new Error(payload?.message || "Your session expired. Please log in again.");
+  }
+
+  if (!response.ok) {
+    throw new Error(payload?.message || "Nova could not complete that request.");
+  }
+
+  return payload || {};
 }
 
 function formatTimestamp(timestamp) {
@@ -1433,6 +1453,11 @@ function formatShortTime(timestamp) {
   });
 }
 
+function displayError(error, fallback = "Something went wrong.") {
+  console.error(error);
+  showToast(error?.message || fallback);
+}
+
 function showToast(message) {
   const toast = document.getElementById("toast");
   if (!toast) {
@@ -1445,80 +1470,6 @@ function showToast(message) {
   showToast.timeoutId = window.setTimeout(() => {
     toast.classList.remove("show");
   }, 2800);
-}
-
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-
-async function hashText(value) {
-  if (!globalThis.crypto?.subtle) {
-    let hash = 0;
-    for (let index = 0; index < value.length; index += 1) {
-      hash = (hash << 5) - hash + value.charCodeAt(index);
-      hash |= 0;
-    }
-    return `fallback-${Math.abs(hash)}`;
-  }
-
-  const buffer = new TextEncoder().encode(value);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", buffer);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function migrateLegacyData() {
-  const users = parseStoredArray(STORAGE_KEYS.users);
-  let changedUsers = false;
-
-  users.forEach((user) => {
-    if (user.password && !user.passwordHash) {
-      changedUsers = true;
-    }
-
-    if (!user.displayName) {
-      user.displayName = user.username || DEFAULT_DISPLAY_NAME;
-      changedUsers = true;
-    }
-
-    if (!user.avatar) {
-      user.avatar = DEFAULT_AVATAR;
-      changedUsers = true;
-    }
-
-    if (!user.bio) {
-      user.bio = DEFAULT_BIO;
-      changedUsers = true;
-    }
-  });
-
-  if (changedUsers) {
-    const migratedUsers = await Promise.all(
-      users.map(async (user) => {
-        if (user.password && !user.passwordHash) {
-          user.passwordHash = await hashText(user.password);
-          delete user.password;
-        }
-        return user;
-      })
-    );
-    saveUsers(migratedUsers);
-  }
-
-  const posts = getPosts();
-  const normalizedPosts = posts.map((post) => ({
-    ...post,
-    likes: Array.isArray(post.likes) ? post.likes : [],
-    comments: Array.isArray(post.comments) ? post.comments : [],
-    savedBy: Array.isArray(post.savedBy) ? post.savedBy : []
-  }));
-  savePosts(normalizedPosts);
 }
 
 function escapeHtml(value) {

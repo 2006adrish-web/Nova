@@ -1,0 +1,4 @@
+window.NOVA_CONFIG = {
+  API_BASE_URL: "http://localhost:4000/api",
+  SOCKET_URL: "http://localhost:4000"
+};

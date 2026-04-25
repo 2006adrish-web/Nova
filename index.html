@@ -46,8 +46,8 @@
 
       <form id="loginForm" class="form-stack" data-auth="login">
         <label class="field">
-          <span>Username</span>
-          <input type="text" name="username" placeholder="Enter your username" required />
+          <span>Username or Email</span>
+          <input type="text" name="username" placeholder="Enter your username or email" required />
         </label>
 
         <label class="field">
@@ -66,6 +66,8 @@
   </div>
 
   <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="config.js"></script>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js" crossorigin="anonymous"></script>
   <script src="script.js"></script>
 </body>
 </html>
