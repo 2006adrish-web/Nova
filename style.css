@@ -523,6 +523,239 @@ textarea {
   background: linear-gradient(135deg, #ffffff, #a855f7);
 }
 
+/* Profile page theme: main background, text, border, accent, shadow */
+.profile-page {
+  --bg: #1a0d32;
+  --bg-secondary: #28124a;
+  --panel: rgba(34, 20, 66, 0.82);
+  --panel-strong: rgba(55, 31, 102, 0.92);
+  --border: rgba(201, 181, 255, 0.16);
+  --text: #fbf8ff;
+  --muted: #d7cdef;
+  --accent: #9b6bff;
+  --accent-strong: #ffaddd;
+  --danger: #ff8fac;
+  --success: #82e7bc;
+  --shadow: 0 24px 65px rgba(5, 1, 20, 0.42);
+  color: var(--text);
+  background:
+    radial-gradient(circle at 10% 12%, rgba(255, 143, 207, 0.22), transparent 24%),
+    radial-gradient(circle at 88% 10%, rgba(125, 211, 252, 0.18), transparent 20%),
+    radial-gradient(circle at 72% 82%, rgba(155, 107, 255, 0.2), transparent 26%),
+    linear-gradient(160deg, #1a0d32, #11081f 56%, #2b1450);
+}
+
+.profile-page .app-layout {
+  padding-top: 1.75rem;
+  padding-bottom: 7rem;
+}
+
+/* Profile page cards: shared panel look for header and sections */
+.profile-page .glass-card {
+  background: linear-gradient(180deg, rgba(41, 24, 79, 0.9), rgba(20, 12, 40, 0.94));
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+}
+
+/* Profile page section padding */
+.profile-page .top-bar,
+.profile-page .profile-shell > .glass-card {
+  padding: 1.8rem;
+}
+
+.profile-page .profile-shell > .profile-overview,
+.profile-page .profile-shell > .profile-section {
+  padding: 1.9rem;
+}
+
+/* Profile page main header color */
+.profile-page .top-bar {
+  background: linear-gradient(135deg, rgba(66, 37, 121, 0.96), rgba(28, 17, 56, 0.94));
+}
+
+/* Profile card color */
+.profile-page .profile-overview {
+  background: linear-gradient(135deg, rgba(74, 39, 125, 0.95), rgba(34, 19, 63, 0.96));
+}
+
+/* Stories section color */
+.profile-page .profile-stories-section {
+  background: linear-gradient(135deg, rgba(30, 63, 128, 0.92), rgba(23, 17, 48, 0.95));
+}
+
+/* Posts and saved-posts section color */
+.profile-page .profile-posts-section,
+.profile-page .profile-saved-section {
+  background: linear-gradient(135deg, rgba(86, 33, 88, 0.92), rgba(24, 17, 48, 0.96));
+}
+
+.profile-page .profile-shell {
+  gap: 1.5rem;
+}
+
+.profile-page .profile-card {
+  gap: 1.75rem;
+}
+
+/* Profile summary divider and layout */
+.profile-page .profile-summary {
+  gap: 2rem;
+  align-items: flex-start;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.profile-page .profile-avatar-wrap {
+  gap: 1.25rem;
+  align-items: center;
+}
+
+/* Avatar ring and story ring colors */
+.profile-page .profile-avatar-shell,
+.profile-page .story-ring {
+  background: linear-gradient(135deg, #ff96d5, #9b6bff 58%, #78d9ff);
+  border: 0;
+  box-shadow: 0 16px 36px rgba(155, 107, 255, 0.35);
+}
+
+.profile-page .profile-avatar-shell {
+  width: 132px;
+  height: 132px;
+  padding: 6px;
+}
+
+.profile-page .profile-bio {
+  max-width: 58ch;
+  margin-top: 0.6rem;
+  line-height: 1.6;
+}
+
+.profile-page .profile-stats {
+  gap: 0.75rem;
+  align-content: flex-start;
+  padding-top: 0.15rem;
+}
+
+.profile-page .profile-edit {
+  gap: 1.15rem;
+}
+
+.profile-page .profile-actions {
+  padding-top: 0.35rem;
+}
+
+.profile-page .section-header {
+  gap: 0.45rem;
+  margin-bottom: 1.15rem;
+}
+
+.profile-page .field {
+  gap: 0.6rem;
+}
+
+.profile-page .story-bar {
+  gap: 1rem;
+  padding: 0.45rem 0.15rem 0.7rem;
+  margin: 0 -0.1rem;
+}
+
+.profile-page .feed-list {
+  gap: 1.15rem;
+}
+
+.profile-page .profile-stories-section .section-header,
+.profile-page .profile-posts-section .section-header,
+.profile-page .profile-saved-section .section-header {
+  margin-bottom: 1.3rem;
+}
+
+.profile-page .profile-posts-section .feed-list,
+.profile-page .profile-saved-section .feed-list {
+  gap: 1.25rem;
+  padding-top: 0.2rem;
+}
+
+.profile-page .profile-posts-section .feed-list > article,
+.profile-page .profile-saved-section .feed-list > article {
+  padding: 1.55rem;
+}
+
+/* Small chips, secondary buttons, and muted action surfaces */
+.profile-page .stat-chip,
+.profile-page .preview-card,
+.profile-page .notification-item,
+.profile-page .empty-state,
+.profile-page .action-btn,
+.profile-page .btn-secondary,
+.profile-page .avatar-button,
+.profile-page .nav-link.active,
+.profile-page .nav-button:hover {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text);
+}
+
+/* Main gradient button */
+.profile-page .btn-primary {
+  color: #ffffff;
+  background: linear-gradient(135deg, #ff8fcd, #9b6bff 58%, #66b8ff);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.profile-page .btn-primary,
+.profile-page .btn-secondary,
+.profile-page .avatar-button {
+  padding: 0.9rem 1.15rem;
+}
+
+/* Stat chip tint */
+.profile-page .stat-chip {
+  padding: 0.95rem 1.15rem;
+  background: linear-gradient(135deg, rgba(255, 143, 207, 0.22), rgba(102, 184, 255, 0.12));
+}
+
+/* Input and textarea colors */
+.profile-page input,
+.profile-page textarea {
+  background: rgba(12, 8, 26, 0.36);
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Input focus color */
+.profile-page input:focus,
+.profile-page textarea:focus {
+  background: rgba(26, 16, 52, 0.72);
+  border-color: rgba(155, 107, 255, 0.9);
+}
+
+.profile-page .nav-link,
+.profile-page .nav-button,
+.profile-page .section-header p,
+.profile-page .profile-bio,
+.profile-page .meta-text,
+.profile-page .empty-state,
+.profile-page .field span,
+.profile-page .post-caption,
+.profile-page .comment-line,
+.profile-page .timestamp {
+  color: var(--muted);
+}
+
+/* Accent text color for the small profile label */
+.profile-page .eyebrow {
+  color: var(--accent-strong);
+}
+
+/* Delete and warning-style buttons */
+.profile-page .story-delete,
+.profile-page .danger-btn {
+  color: var(--text);
+  background: rgba(255, 143, 172, 0.16);
+  border-color: rgba(255, 143, 172, 0.3);
+}
+
 .avatar-button {
   display: inline-flex;
   align-items: center;
@@ -837,5 +1070,70 @@ textarea {
     right: 0.75rem;
     bottom: 5.8rem;
     max-width: none;
+  }
+}
+
+/* Active states for liked/saved/current items */
+.profile-page .action-btn.is-active,
+.profile-page .notification-item.is-unread,
+.profile-page .chat-list-item.active,
+.profile-page .message-bubble.own {
+  background: linear-gradient(135deg, rgba(255, 143, 207, 0.2), rgba(155, 107, 255, 0.24));
+  border-color: rgba(255, 193, 229, 0.28);
+  color: var(--text);
+}
+
+/* Overlay colors */
+.profile-page .toast,
+.profile-page .story-viewer {
+  background: rgba(8, 4, 20, 0.88);
+}
+
+@media (max-width: 720px) {
+  .profile-page .app-layout {
+    padding-top: 1rem;
+    padding-bottom: 6.25rem;
+  }
+
+  .profile-page .top-bar,
+  .profile-page .profile-shell > .glass-card {
+    padding: 1.15rem;
+  }
+
+  .profile-page .profile-shell > .profile-overview,
+  .profile-page .profile-shell > .profile-section {
+    padding: 1.15rem;
+  }
+
+  .profile-page .profile-card {
+    gap: 1.3rem;
+  }
+
+  .profile-page .profile-summary {
+    gap: 1.25rem;
+    padding-bottom: 1rem;
+  }
+
+  .profile-page .profile-avatar-wrap {
+    gap: 1rem;
+  }
+
+  .profile-page .profile-avatar-shell {
+    width: 116px;
+    height: 116px;
+    padding: 5px;
+  }
+
+  .profile-page .section-header {
+    margin-bottom: 0.95rem;
+  }
+
+  .profile-page .story-bar {
+    padding: 0.35rem 0.05rem 0.45rem;
+  }
+
+  .profile-page .profile-posts-section .feed-list > article,
+  .profile-page .profile-saved-section .feed-list > article {
+    padding: 1.1rem;
   }
 }

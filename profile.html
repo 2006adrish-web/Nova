@@ -6,7 +6,7 @@
   <title>Nova | Profile</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body class="app-page">
+<body class="app-page profile-page">
   <div class="app-layout">
     <header class="top-bar glass-card">
       <div>
@@ -17,9 +17,9 @@
     </header>
 
     <main class="page-shell profile-shell">
-      <section id="profileCard" class="profile-card glass-card"></section>
+      <section id="profileCard" class="profile-card glass-card profile-overview"></section>
 
-      <section class="glass-card">
+      <section class="glass-card profile-section profile-stories-section">
         <div class="section-header row-between">
           <div>
             <h2>Stories</h2>
@@ -30,7 +30,7 @@
         <div id="profileStories" class="story-bar"></div>
       </section>
 
-      <section class="glass-card">
+      <section class="glass-card profile-section profile-posts-section">
         <div class="section-header">
           <h2>Posts</h2>
           <p>Everything this user has shared.</p>
@@ -38,7 +38,7 @@
         <div id="profilePosts" class="feed-list"></div>
       </section>
 
-      <section id="savedPostsSection" class="glass-card hidden">
+      <section id="savedPostsSection" class="glass-card profile-section profile-saved-section hidden">
         <div class="section-header">
           <h2>Saved Posts</h2>
           <p>Posts saved for later by this account.</p>
