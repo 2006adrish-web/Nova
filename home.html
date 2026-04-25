@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Home</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app-page">
+  <div class="app-layout">
+    <header class="top-bar glass-card">
+      <div>
+        <p class="eyebrow">Nova Feed</p>
+        <h1>Home</h1>
+      </div>
+      <button class="btn-secondary" data-action="logout">Logout</button>
+    </header>
+
+    <main class="page-shell feed-shell">
+      <aside class="feed-column">
+        <section class="glass-card story-panel">
+          <div class="section-header row-between">
+            <div>
+              <h2>Stories</h2>
+              <p>Ephemeral moments from the community.</p>
+            </div>
+            <a class="btn-secondary inline-link" href="upload.html">Add Story</a>
+          </div>
+          <div id="storyBar" class="story-bar"></div>
+        </section>
+
+        <section class="notification-box glass-card">
+          <div class="section-header row-between">
+            <div>
+              <h2>Notifications</h2>
+              <p>Likes, comments, and messages appear here.</p>
+            </div>
+            <span id="notificationBadge" class="stat-chip">All caught up</span>
+          </div>
+          <div id="notificationList" class="notification-list"></div>
+        </section>
+      </aside>
+
+      <section class="feed-column">
+        <section id="homeWelcome" class="glass-card"></section>
+        <div id="feedList" class="feed-list"></div>
+      </section>
+    </main>
+
+    <nav class="nav-bar glass-card">
+      <a href="home.html" class="nav-link active">Home</a>
+      <a href="search.html" class="nav-link">Search</a>
+      <a href="upload.html" class="nav-link">Upload</a>
+      <a href="messages.html" class="nav-link">Messages</a>
+      <a href="profile.html" class="nav-link">Profile</a>
+      <button class="nav-link nav-button" data-action="logout">Logout</button>
+    </nav>
+  </div>
+
+  <div id="storyViewer" class="story-viewer hidden"></div>
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>

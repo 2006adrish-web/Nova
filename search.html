@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Search</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app-page">
+  <div class="app-layout">
+    <header class="top-bar glass-card">
+      <div>
+        <p class="eyebrow">Nova Discovery</p>
+        <h1>Search</h1>
+      </div>
+      <button class="btn-secondary" data-action="logout">Logout</button>
+    </header>
+
+    <main class="page-shell search-shell">
+      <section class="search-box glass-card">
+        <div class="section-header">
+          <h2>Find Users</h2>
+          <p>Search Nova profiles by username or display name.</p>
+        </div>
+
+        <label class="field">
+          <span>Search</span>
+          <input id="searchInput" type="text" placeholder="Search for a profile..." />
+        </label>
+
+        <div id="searchResults" class="search-results"></div>
+      </section>
+    </main>
+
+    <nav class="nav-bar glass-card">
+      <a href="home.html" class="nav-link">Home</a>
+      <a href="search.html" class="nav-link active">Search</a>
+      <a href="upload.html" class="nav-link">Upload</a>
+      <a href="messages.html" class="nav-link">Messages</a>
+      <a href="profile.html" class="nav-link">Profile</a>
+      <button class="nav-link nav-button" data-action="logout">Logout</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>

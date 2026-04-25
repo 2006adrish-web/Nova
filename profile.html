@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Profile</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app-page">
+  <div class="app-layout">
+    <header class="top-bar glass-card">
+      <div>
+        <p class="eyebrow">Nova Profile</p>
+        <h1 id="profileHeading">Profile</h1>
+      </div>
+      <button class="btn-secondary" data-action="logout">Logout</button>
+    </header>
+
+    <main class="page-shell profile-shell">
+      <section id="profileCard" class="profile-card glass-card"></section>
+
+      <section class="glass-card">
+        <div class="section-header row-between">
+          <div>
+            <h2>Stories</h2>
+            <p id="profileStoryLabel">Recent uploads</p>
+          </div>
+          <a class="btn-secondary inline-link" href="upload.html">Create</a>
+        </div>
+        <div id="profileStories" class="story-bar"></div>
+      </section>
+
+      <section class="glass-card">
+        <div class="section-header">
+          <h2>Posts</h2>
+          <p>Everything this user has shared.</p>
+        </div>
+        <div id="profilePosts" class="feed-list"></div>
+      </section>
+
+      <section id="savedPostsSection" class="glass-card hidden">
+        <div class="section-header">
+          <h2>Saved Posts</h2>
+          <p>Posts saved for later by this account.</p>
+        </div>
+        <div id="savedPosts" class="feed-list"></div>
+      </section>
+    </main>
+
+    <nav class="nav-bar glass-card">
+      <a href="home.html" class="nav-link">Home</a>
+      <a href="search.html" class="nav-link">Search</a>
+      <a href="upload.html" class="nav-link">Upload</a>
+      <a href="messages.html" class="nav-link">Messages</a>
+      <a href="profile.html" class="nav-link active">Profile</a>
+      <button class="nav-link nav-button" data-action="logout">Logout</button>
+    </nav>
+  </div>
+
+  <div id="storyViewer" class="story-viewer hidden"></div>
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Signup</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="page-auth">
+  <div class="page-shell auth-shell">
+    <section class="auth-hero glass-card">
+      <p class="eyebrow">Join Nova</p>
+      <h1>Create your profile and launch your social identity.</h1>
+      <p class="hero-copy">
+        Pick a secure password, choose a display name, and start sharing stories, posts, and messages.
+      </p>
+    </section>
+
+    <section class="auth-panel glass-card">
+      <div class="brand-mark">
+        <div class="brand-orb"></div>
+        <span>Nova</span>
+      </div>
+
+      <header class="section-header">
+        <h2>Signup</h2>
+        <p>Create your account to unlock feed, profile, messages, and stories.</p>
+      </header>
+
+      <form id="signupForm" class="form-stack" data-auth="signup">
+        <label class="field">
+          <span>Username</span>
+          <input type="text" name="username" placeholder="Choose a username" required />
+        </label>
+
+        <label class="field">
+          <span>Display Name</span>
+          <input type="text" name="displayName" placeholder="Choose a nickname" required />
+        </label>
+
+        <label class="field">
+          <span>Password</span>
+          <input type="password" name="password" placeholder="Minimum 8 chars, letters + numbers" required />
+        </label>
+
+        <button type="submit" class="btn-primary">Create Account</button>
+      </form>
+
+      <p class="auth-switch">
+        Already have an account?
+        <a href="index.html">Login here</a>
+      </p>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>

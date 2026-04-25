@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Upload</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app-page">
+  <div class="app-layout">
+    <header class="top-bar glass-card">
+      <div>
+        <p class="eyebrow">Nova Studio</p>
+        <h1>Upload</h1>
+      </div>
+      <button class="btn-secondary" data-action="logout">Logout</button>
+    </header>
+
+    <main class="page-shell upload-shell">
+      <section class="upload-box glass-card">
+        <div class="section-header">
+          <h2>Create Post</h2>
+          <p>Upload an image or video, preview it, and publish it instantly.</p>
+        </div>
+
+        <form id="postUploadForm" class="form-stack">
+          <label class="field">
+            <span>Media</span>
+            <input type="file" name="media" accept="image/*,video/*" required />
+          </label>
+
+          <label class="field">
+            <span>Caption</span>
+            <textarea name="caption" rows="4" placeholder="Write a caption..."></textarea>
+          </label>
+
+          <div id="postPreview" class="upload-preview">
+            <div class="empty-state">No media selected yet.</div>
+          </div>
+
+          <button type="submit" class="btn-primary">Publish Post</button>
+        </form>
+      </section>
+
+      <section class="upload-box glass-card">
+        <div class="section-header">
+          <h2>Create Story</h2>
+          <p>Stories stay visible for 24 hours based on their saved timestamp.</p>
+        </div>
+
+        <form id="storyUploadForm" class="form-stack">
+          <label class="field">
+            <span>Story Media</span>
+            <input type="file" name="storyMedia" accept="image/*,video/*" required />
+          </label>
+
+          <div id="storyPreview" class="upload-preview">
+            <div class="empty-state">No media selected yet.</div>
+          </div>
+
+          <button type="submit" class="btn-primary">Publish Story</button>
+        </form>
+      </section>
+    </main>
+
+    <nav class="nav-bar glass-card">
+      <a href="home.html" class="nav-link">Home</a>
+      <a href="search.html" class="nav-link">Search</a>
+      <a href="upload.html" class="nav-link active">Upload</a>
+      <a href="messages.html" class="nav-link">Messages</a>
+      <a href="profile.html" class="nav-link">Profile</a>
+      <button class="nav-link nav-button" data-action="logout">Logout</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>

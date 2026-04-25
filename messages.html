@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nova | Messages</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="app-page">
+  <div class="app-layout">
+    <header class="top-bar glass-card">
+      <div>
+        <p class="eyebrow">Nova Messages</p>
+        <h1>Direct Messages</h1>
+      </div>
+      <button class="btn-secondary" data-action="logout">Logout</button>
+    </header>
+
+    <main class="page-shell messages-shell">
+      <aside class="chat-sidebar">
+        <section class="search-box glass-card">
+          <div class="section-header">
+            <h2>Start Chat</h2>
+            <p>Search by username or display name.</p>
+          </div>
+
+          <label class="field">
+            <span>Search Users</span>
+            <input id="messageSearchInput" type="text" placeholder="Find someone to message..." />
+          </label>
+
+          <div id="chatSearchResults" class="message-search-results"></div>
+        </section>
+
+        <section class="chat-box glass-card">
+          <div class="section-header">
+            <h2>Recent Chats</h2>
+            <p>Your latest conversations.</p>
+          </div>
+          <div id="recentChats" class="chat-list"></div>
+        </section>
+      </aside>
+
+      <section class="chat-main">
+        <section class="chat-box glass-card">
+          <div id="chatHeader"></div>
+          <div id="chatThread" class="chat-thread"></div>
+          <form id="chatForm" class="chat-form" data-chat-id="">
+            <input type="text" name="message" placeholder="Type a message..." maxlength="500" />
+            <button type="submit" class="btn-primary">Send</button>
+          </form>
+        </section>
+      </section>
+    </main>
+
+    <nav class="nav-bar glass-card">
+      <a href="home.html" class="nav-link">Home</a>
+      <a href="search.html" class="nav-link">Search</a>
+      <a href="upload.html" class="nav-link">Upload</a>
+      <a href="messages.html" class="nav-link active">Messages</a>
+      <a href="profile.html" class="nav-link">Profile</a>
+      <button class="nav-link nav-button" data-action="logout">Logout</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+  <script src="script.js"></script>
+</body>
+</html>
