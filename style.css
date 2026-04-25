@@ -62,20 +62,6 @@ button {
 .hidden {
   display: none !important;
 }
-
-.glass-card {}
-.nav-bar {}
-.story-bar {}
-.post-card {}
-.chat-box {}
-.message-bubble {}
-.profile-card {}
-.upload-box {}
-.search-box {}
-.notification-box {}
-.btn-primary {}
-.btn-secondary {}
-
 .glass-card {
   background: var(--panel);
   border: 1px solid var(--border);
